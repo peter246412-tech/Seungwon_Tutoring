@@ -1,0 +1,33 @@
+{
+  "name": "tutoring-dashboard",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build --webpack",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.mjs",
+    "teacher-link": "node --env-file=.env.local scripts/teacher-link.mjs"
+  },
+  "dependencies": {
+    "next": "^16.0.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "class-variance-authority": "^0.7.1",
+    "tailwind-merge": "^3.0.0",
+    "clsx": "^2.1.1",
+    "server-only": "^0.0.1"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.3",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "tailwindcss": "^4",
+    "@tailwindcss/postcss": "^4",
+    "eslint": "^9",
+    "eslint-config-next": "^16",
+    "@electric-sql/pglite": "^0.3.0"
+  }
+}
