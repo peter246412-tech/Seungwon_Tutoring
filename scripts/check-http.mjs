@@ -57,6 +57,13 @@ try{
     assert.equal((await get(allowed,cookie)).status,307);
     assert.equal((await post('/api/enter',{token})).status,401);
   }
+  const rotate = () => post('/api/links',{target:'teacher',action:'issue'},teacher);
+  const renewed = await rotate();
+  assert.equal(renewed.status,200);
+  const replacement = new URL((await renewed.json()).link).hash.slice(1);
+  assert.equal((await rotate()).status,401);
+  assert.equal((await get('/settings',teacher)).status,307);
+  assert.equal((await get('/settings',await enter(replacement))).status,200);
   console.log('HTTP role and revocation checks passed');
 }finally{
   if(app && app.exitCode===null){const stopped=once(app,'exit');app.kill();await stopped}
