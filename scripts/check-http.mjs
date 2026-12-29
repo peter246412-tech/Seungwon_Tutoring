@@ -7,7 +7,11 @@ import {PGlite} from '@electric-sql/pglite';
 import {hash,secret} from '../lib/rpc.mjs';
 const db=new PGlite();
 const origin='http://127.0.0.1:47829';
-const functions={tutor_session:['session_hash'],tutor_enter:['link_hash','session_hash'],tutor_change:['target','new_hash','teacher_session']};
+const functions={
+  tutor_session:['session_hash'],tutor_enter:['link_hash','session_hash'],tutor_change:['target','new_hash','teacher_session'],
+  tutor_calendar:['session_hash','month_start'],tutor_teacher_data:['session_hash','selected_date'],
+  tutor_lesson_write:['session_hash','operation','payload']
+};
 const gateway=http.createServer(async(req,res)=>{
   const name=req.url.split('/').pop();
   try {
@@ -25,6 +29,7 @@ let app;
 try{
   await db.exec('create role anon;create role authenticated;create role service_role;');
   await db.exec(await readFile(new URL('../supabase/migrations/202612240001_access.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../supabase/migrations/202612290001_lesson_operations.sql',import.meta.url),'utf8'));
   const teacherToken=secret();
   await db.query('select public.tutor_recover($1)',[hash(teacherToken)]);
   gateway.listen(0,'127.0.0.1');
@@ -46,12 +51,24 @@ try{
   assert.equal((await get('/settings')).status,307);
   const teacher=await enter(teacherToken);
   assert.equal((await get('/settings',teacher)).status,200);
+  const write=(operation,payload,cookie=teacher)=>post('/api/lessons',{operation,payload},cookie);
+  assert.equal((await write('settings',{
+    startDate:'2020-02-01',tuesdayStart:'19:00',saturdayStart:'10:30',defaultMinutes:90,hourlyRate:42000
+  })).status,204);
+  assert.equal((await get('/lesson?date=2020-02-04',teacher)).status,200);
+  assert.equal((await write('notes',{date:'2020-02-04',grammar:'가상공개문법',reading:'',comment:''})).status,204);
+  assert.equal((await write('homework',{date:'2020-02-04',content:'가상학생숙제',percent:null})).status,204);
   for(const [target,allowed,forbidden] of [['student','/lesson','/parent'],['parent','/parent','/lesson']]){
     const issue=await post('/api/links',{target,action:'issue'},teacher);
     const token=new URL((await issue.json()).link).hash.slice(1);
     const cookie=await enter(token);
     assert.equal((await get(allowed,cookie)).status,200);
     assert.equal((await get(forbidden,cookie)).status,307);
+    const page=await (await get(allowed+'?date=2020-02-04',cookie)).text();
+    assert.equal(page.includes('가상공개문법'),target==='parent');
+    assert.equal(page.includes('가상학생숙제'),target==='student');
+    assert.equal(page.includes('42000'),false);
+    assert.equal((await write('notes',{date:'2020-02-04',grammar:'가상 변경',reading:'',comment:''},cookie)).status,403);
     assert.equal((await post('/api/links',{target,action:'issue'},cookie)).status,403);
     assert.equal((await post('/api/links',{target,action:'revoke'},teacher)).status,200);
     assert.equal((await get(allowed,cookie)).status,307);
