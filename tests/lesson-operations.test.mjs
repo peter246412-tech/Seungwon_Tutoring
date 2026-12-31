@@ -8,7 +8,7 @@ test('calendar, actual lessons, homework, exam records and role boundaries',asyn
   const db=new PGlite();
   try {
     await db.exec('create role anon; create role authenticated; create role service_role;');
-    for(const migration of ['202612240001_access.sql','202612290001_lesson_operations.sql']){
+    for(const migration of ['202612240001_access.sql','202612290001_lesson_operations.sql','202612310001_fee_overview.sql']){
       await db.exec(await readFile(new URL('../supabase/migrations/'+migration,import.meta.url),'utf8'));
     }
     const call=async(name,...args)=>(await db.query(
@@ -78,6 +78,26 @@ test('calendar, actual lessons, homework, exam records and role boundaries',asyn
     assert.equal(data.scores[0].score,94.75);
     await write('score',{...exam,id:data.scores[0].id,score:96});
     assert.equal((await call('teacher_data',teacher,'2020-02-08')).scores[0].score,96);
+
+    await write('schedule',{...planned,date:'2020-12-24',status:'completed',actualMinutes:120});
+    await write('schedule',{...planned,date:'2021-01-22',kind:'makeup',status:'completed',actualMinutes:155});
+    await write('schedule',{...planned,date:'2021-01-23',status:'completed',actualMinutes:60});
+    await write('schedule',{...planned,date:'2021-01-24',status:'planned'});
+    await write('schedule',{...planned,date:'2021-01-21',status:'cancelled'});
+    const fees=await call('fee_overview',parent,'2021-01-01');
+    assert.equal(fees.periodStart,'2020-12-24');
+    assert.equal(fees.periodEnd,'2021-01-22');
+    assert.equal(fees.settlementDate,'2021-01-23');
+    assert.equal(fees.lessonCount,2);
+    assert.equal(fees.totalMinutes,275);
+    assert.equal(fees.totalWon,206250);
+    assert.equal(fees.regularMinutes,90);
+    assert.equal(fees.exception.date,'2021-01-23');
+    assert.equal(fees.exception.actualMinutes,60);
+    assert.equal(fees.lessons.some(lesson=>lesson.date==='2021-01-23'),false);
+    assert.equal((await call('fee_overview',parent,'2021-02-01')).lessonCount,0);
+    assert.equal(await call('fee_overview',student,'2021-01-01'),null);
+    assert.equal(await call('fee_overview',null,'2021-01-01'),null);
     await call('change','student',null,teacher);
     assert.equal(await calendar(student),null);
   } finally { await db.close(); }

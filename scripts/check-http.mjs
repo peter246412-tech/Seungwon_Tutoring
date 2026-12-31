@@ -10,7 +10,7 @@ const origin='http://127.0.0.1:47829';
 const functions={
   tutor_session:['session_hash'],tutor_enter:['link_hash','session_hash'],tutor_change:['target','new_hash','teacher_session'],
   tutor_calendar:['session_hash','month_start'],tutor_teacher_data:['session_hash','selected_date'],
-  tutor_lesson_write:['session_hash','operation','payload']
+  tutor_lesson_write:['session_hash','operation','payload'],tutor_fee_overview:['session_hash','month_start']
 };
 const gateway=http.createServer(async(req,res)=>{
   const name=req.url.split('/').pop();
@@ -30,6 +30,7 @@ try{
   await db.exec('create role anon;create role authenticated;create role service_role;');
   await db.exec(await readFile(new URL('../supabase/migrations/202612240001_access.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../supabase/migrations/202612290001_lesson_operations.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../supabase/migrations/202612310001_fee_overview.sql',import.meta.url),'utf8'));
   const teacherToken=secret();
   await db.query('select public.tutor_recover($1)',[hash(teacherToken)]);
   gateway.listen(0,'127.0.0.1');
@@ -49,8 +50,15 @@ try{
     return cookie.split(';')[0];
   }
   assert.equal((await get('/settings')).status,307);
+  assert.equal((await fetch(origin+'/api/local-entry',{
+    method:'POST',headers:{origin},body:new URLSearchParams({role:'teacher'})
+  })).status,404);
+  assert.equal((await get('/?role=teacher')).status,200);
   const teacher=await enter(teacherToken);
   assert.equal((await get('/settings',teacher)).status,200);
+  assert.equal((await get('/lesson/scores',teacher)).status,200);
+  assert.equal((await get('/parent/fees',teacher)).status,200);
+  assert.equal((await get('/?role=teacher',teacher)).headers.get('location'),'/lesson');
   const write=(operation,payload,cookie=teacher)=>post('/api/lessons',{operation,payload},cookie);
   assert.equal((await write('settings',{
     startDate:'2020-02-01',tuesdayStart:'19:00',saturdayStart:'10:30',defaultMinutes:90,hourlyRate:42000
@@ -58,12 +66,49 @@ try{
   assert.equal((await get('/lesson?date=2020-02-04',teacher)).status,200);
   assert.equal((await write('notes',{date:'2020-02-04',grammar:'가상공개문법',reading:'',comment:''})).status,204);
   assert.equal((await write('homework',{date:'2020-02-04',content:'가상학생숙제',percent:null})).status,204);
+  if (process.env.PLAYWRIGHT_MODULE) {
+    const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
+    const browser=await chromium.launch({channel:'chrome',headless:true});
+    try {
+      const context=await browser.newContext({viewport:{width:390,height:844}});
+      const page=await context.newPage();
+      const [entry]=await Promise.all([
+        page.waitForResponse(r=>r.url()===origin+'/api/enter',{timeout:8000}),
+        page.goto(origin+'/access#'+teacherToken)
+      ]);
+      assert.equal(entry.status(),204);
+      await page.waitForURL(origin+'/',{timeout:8000});
+      await page.goto(origin+'/lesson?date=2020-02-04');
+      await page.getByText('일정 편집',{exact:true}).click();
+      await page.getByLabel('상태').selectOption('completed');
+      assert.equal(await page.getByLabel('실제 수업 시간 (분)',{exact:true}).inputValue(),'90');
+      await page.getByLabel('실제 수업 시간 (분)',{exact:true}).fill('75');
+      const [saved]=await Promise.all([
+        page.waitForResponse(r=>r.url()===origin+'/api/lessons'),
+        page.getByRole('button',{name:'저장',exact:true}).click()
+      ]);
+      assert.equal(saved.status(),204);
+      await page.getByText('수업 완료 · 19:00~20:30 · 실제 1시간 15분',{exact:true}).waitFor();
+      await page.goto(origin+'/parent/fees?month=2020-02');
+      await page.getByText('52,500원',{exact:true}).waitFor();
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      console.log('Chrome completion defaults, saved actual minutes and fee rendering passed');
+    } finally {
+      await browser.close();
+    }
+  }
   for(const [target,allowed,forbidden] of [['student','/lesson','/parent'],['parent','/parent','/lesson']]){
     const issue=await post('/api/links',{target,action:'issue'},teacher);
     const token=new URL((await issue.json()).link).hash.slice(1);
     const cookie=await enter(token);
     assert.equal((await get(allowed,cookie)).status,200);
+    assert.equal((await get('/?role='+target,cookie)).headers.get('location'),allowed);
+    assert.equal((await get('/?role=teacher',cookie)).status,200);
     assert.equal((await get(forbidden,cookie)).status,307);
+    assert.equal((await get('/lesson/scores',cookie)).status,307);
+    const fees=await get('/parent/fees?month=2020-02',cookie);
+    assert.equal(fees.status,target==='parent'?200:307);
+    if(target==='parent') assert.ok((await fees.text()).includes('총 과외비'));
     const page=await (await get(allowed+'?date=2020-02-04',cookie)).text();
     assert.equal(page.includes('가상공개문법'),target==='parent');
     assert.equal(page.includes('가상학생숙제'),target==='student');
